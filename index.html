@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interaktiv Sociogram-analysator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chosen Palette: Academic Neutrals -->
+    <!-- Application Structure Plan: Appen är uppdelad i tre logiska, uppgiftsorienterade sektioner (Indata, Analys, Sociogram) som nås via flikar. Denna struktur valdes för att spegla lärarens arbetsflöde: 1. Mata in grunddata (elever och deras val). 2. Få en snabb, textbaserad sammanfattning av nyckelinsikter samt AI-genererade handlingsplaner. 3. Utforska de komplexa relationerna visuellt. Detta är mer intuitivt och effektivt än en linjär dokumentstruktur, eftersom det låter användaren fritt växla mellan datainmatning, analys och visuell utforskning utan att förlora sammanhanget. -->
+    <!-- Visualization & Content Choices: 
+        - Grupp & Elev-inmatning -> Mål: Samla in grunddata -> Metod: HTML-formulär med dynamisk lista -> Interaktion: Användaren lägger till elever en efter en, vilket bygger upp en central datastruktur.
+        - Val-inmatning -> Mål: Registrera relationer -> Metod: Dynamiskt genererade formulär med dropdown-menyer per elev -> Interaktion: För varje elev väljer användaren från listan över befintliga elever.
+        - Analys-kort -> Mål: Presentera nyckelinsikter -> Metod: Stiliserade HTML-kort (med Tailwind CSS) för 'Populära', 'Isolerade', 'Ömsesidiga' och 'Avvisade' -> Interaktion: Korten uppdateras automatiskt när indata ändras.
+        - AI-analys (Gemini API) -> Mål: Ge åtgärdsförslag -> Metod: Knappen "Generera Handlingsplan" anropar LLM för att skapa en strukturerad textbaserad rekommendation.
+        - Sociogram -> Mål: Visualisera hela nätverket -> Metod: Vanilla JavaScript med HTML Canvas API. Noder ritas i en cirkel, och färgkodade pilar dras mellan dem.
+    -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #FDFBF8;
+        }
+        .tab-button {
+            transition: all 0.3s ease;
+        }
+        .tab-button.active {
+            border-color: #3B82F6;
+            background-color: #EFF6FF;
+            color: #1E40AF;
+        }
+        .card {
+            background-color: white;
+            border-radius: 0.75rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+            padding: 1.5rem;
+            transition: transform 0.2s ease;
+        }
+        .card:hover {
+            transform: translateY(-4px);
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 70vh;
+            max-height: 700px;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+    <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+</head>
+<body class="antialiased text-slate-800">
+
+    <div class="container mx-auto p-4 md:p-8 max-w-7xl">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl md:text-5xl font-bold text-slate-900">Interaktiv Sociogram-analysator</h1>
+            <p class="mt-2 text-lg text-slate-600">Från data till insikt om gruppdynamik.</p>
+        </header>
+
+        <div class="w-full">
+            <div class="mb-6 border-b border-slate-200">
+                <nav class="flex space-x-2" aria-label="Tabs">
+                    <button id="tab-input" class="tab-button active font-semibold text-slate-600 py-3 px-4 border-b-2 border-transparent hover:border-slate-300 hover:bg-slate-50 rounded-t-lg" onclick="changeTab('input')">1. Indata</button>
+                    <button id="tab-analysis" class="tab-button font-semibold text-slate-600 py-3 px-4 border-b-2 border-transparent hover:border-slate-300 hover:bg-slate-50 rounded-t-lg" onclick="changeTab('analysis')">2. Analys</button>
+                    <button id="tab-visualization" class="tab-button font-semibold text-slate-600 py-3 px-4 border-b-2 border-transparent hover:border-slate-300 hover:bg-slate-50 rounded-t-lg" onclick="changeTab('visualization')">3. Sociogram</button>
+                </nav>
+            </div>
+
+            <main>
+                <!-- Indata Sektion -->
+                <div id="content-input" class="space-y-8">
+                    <div class="card">
+                        <h2 class="text-2xl font-bold mb-4">Steg 1: Lägg till elever</h2>
+                        <p class="text-slate-600 mb-4">Börja med att mata in namnen på alla elever i gruppen. Du behöver minst tre elever för att kunna göra en analys.</p>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input type="text" id="student-name-input" placeholder="Ange elevens namn" class="flex-grow w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                            <button onclick="addStudent()" class="w-full sm:w-auto bg-blue-500 text-white font-bold py-3 px-6 rounded-lg hover:bg-blue-600 transition-colors">Lägg till elev</button>
+                        </div>
+                        <p id="student-error-message" class="text-red-500 mt-2 h-4"></p>
+                        <div id="student-list" class="mt-6">
+                             <p class="text-slate-500 italic">Inga elever tillagda än.</p>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <h2 class="text-2xl font-bold mb-4">Steg 2: Registrera val</h2>
+                         <p class="text-slate-600 mb-4">För varje elev, registrera deras val enligt instruktionen: två personer de helst vill arbeta med, och en de inte vill arbeta med.</p>
+                        <div id="choices-container" class="space-y-6">
+                            <p class="text-slate-500 italic">Lägg till elever i steg 1 för att kunna registrera deras val.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Analys Sektion -->
+                <div id="content-analysis" class="hidden">
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                        <div class="card border-t-4 border-amber-400">
+                            <h3 class="text-xl font-bold flex items-center mb-2"><span>⭐</span> Populära elever</h3>
+                            <p class="text-sm text-slate-500 mb-4">Elever som fått många positiva val.</p>
+                            <ul id="analysis-popular" class="space-y-2 text-slate-700"></ul>
+                        </div>
+                        <div class="card border-t-4 border-slate-400">
+                            <h3 class="text-xl font-bold flex items-center mb-2"><span>👤</span> Isolerade elever</h3>
+                            <p class="text-sm text-slate-500 mb-4">Elever som fått få eller inga val.</p>
+                            <ul id="analysis-isolated" class="space-y-2 text-slate-700"></ul>
+                        </div>
+                         <div class="card border-t-4 border-blue-500">
+                            <h3 class="text-xl font-bold flex items-center mb-2"><span>🔗</span> Ömsesidiga val</h3>
+                            <p class="text-sm text-slate-500 mb-4">Elever som valt varandra.</p>
+                            <ul id="analysis-mutual" class="space-y-2 text-slate-700"></ul>
+                        </div>
+                        <div class="card border-t-4 border-red-500">
+                            <h3 class="text-xl font-bold flex items-center mb-2"><span>💔</span> Avvisade elever</h3>
+                            <p class="text-sm text-slate-500 mb-4">Elever som fått negativa val.</p>
+                            <ul id="analysis-rejected" class="space-y-2 text-slate-700"></ul>
+                        </div>
+                    </div>
+                    
+                    <!-- Gemini LLM Feature -->
+                     <div class="card mt-8">
+                        <h2 class="text-2xl font-bold mb-4">✨ Handlingsplan & Expertanalys</h2>
+                        <p class="text-slate-600 mb-4">Baserat på gruppdynamiken nedan genererar Gemini en skräddarsydd handlingsplan med konkreta förslag för gruppindelning och inkludering.</p>
+                        <button onclick="generateActionPlan()" class="w-full sm:w-auto bg-fuchsia-600 text-white font-bold py-3 px-6 rounded-lg hover:bg-fuchsia-700 transition-colors flex items-center justify-center disabled:bg-slate-400" id="plan-button">
+                            <span id="plan-button-text">✨ Generera Handlingsplan</span>
+                            <span id="plan-spinner" class="hidden ml-2 h-5 w-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                        </button>
+                        <div id="action-plan-output" class="mt-6 p-4 bg-slate-50 border border-slate-200 rounded-lg text-left">
+                            <p class="text-slate-500 italic">Klicka på knappen ovan för att få din AI-genererade handlingsplan.</p>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- Visualisering Sektion -->
+                <div id="content-visualization" class="hidden">
+                     <div class="card text-center">
+                        <h2 class="text-2xl font-bold mb-2">Visuellt Sociogram</h2>
+                        <p class="text-slate-600 max-w-3xl mx-auto mb-4">Det här diagrammet visualiserar relationerna i gruppen. Gröna pilar visar positiva val, blå dubbelpilar visar ömsesidiga val, och röda streckade pilar visar negativa val. Eleverna är placerade i en cirkel för bästa överskådlighet.</p>
+                        <div class="chart-container bg-slate-50 rounded-lg border border-slate-200">
+                            <canvas id="sociogram-canvas"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        let students = [];
+        let choices = {};
+        const apiKey = "";
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+        function changeTab(tabName) {
+            ['input', 'analysis', 'visualization'].forEach(tab => {
+                document.getElementById(`content-${tab}`).classList.add('hidden');
+                document.getElementById(`tab-${tab}`).classList.remove('active');
+            });
+            document.getElementById(`content-${tabName}`).classList.remove('hidden');
+            document.getElementById(`tab-${tabName}`).classList.add('active');
+
+            if (tabName === 'analysis') {
+                updateAnalysisView();
+            }
+            if (tabName === 'visualization') {
+                drawSociogram();
+            }
+        }
+
+        function addStudent() {
+            const input = document.getElementById('student-name-input');
+            const errorMsg = document.getElementById('student-error-message');
+            const name = input.value.trim();
+            
+            errorMsg.textContent = ''; 
+
+            if (!name) {
+                errorMsg.textContent = 'Ange ett namn innan du lägger till.';
+                return;
+            }
+            
+            if (students.includes(name)) {
+                errorMsg.textContent = `Namnet "${name}" finns redan i listan.`;
+                return;
+            }
+
+            students.push(name);
+            choices[name] = { positive: ['', ''], negative: '' };
+            input.value = '';
+            renderStudentList();
+            renderChoicesContainer();
+        }
+        
+        function removeStudent(nameToRemove) {
+            students = students.filter(name => name !== nameToRemove);
+            delete choices[nameToRemove];
+            
+            Object.keys(choices).forEach(student => {
+                choices[student].positive = choices[student].positive.filter(chosen => chosen !== nameToRemove);
+                if (choices[student].negative === nameToRemove) {
+                    choices[student].negative = '';
+                }
+            });
+
+            renderStudentList();
+            renderChoicesContainer();
+        }
+
+        function renderStudentList() {
+            const listContainer = document.getElementById('student-list');
+            if (students.length === 0) {
+                listContainer.innerHTML = '<p class="text-slate-500 italic">Inga elever tillagda än.</p>';
+                return;
+            }
+            listContainer.innerHTML = `<h3 class="font-bold text-lg mb-2">Inlagda elever (${students.length}):</h3>`;
+            const list = document.createElement('ul');
+            list.className = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2';
+            students.forEach(name => {
+                const li = document.createElement('li');
+                li.className = 'flex justify-between items-center bg-slate-100 p-2 rounded-md text-sm';
+                li.textContent = name;
+                
+                const removeBtn = document.createElement('button');
+                removeBtn.textContent = '×';
+                removeBtn.className = 'font-bold text-red-500 hover:text-red-700 ml-2 text-lg';
+                removeBtn.onclick = () => removeStudent(name);
+                
+                li.appendChild(removeBtn);
+                list.appendChild(li);
+            });
+            listContainer.appendChild(list);
+        }
+
+        function renderChoicesContainer() {
+            const container = document.getElementById('choices-container');
+            if (students.length < 2) {
+                container.innerHTML = '<p class="text-slate-500 italic">Lägg till fler elever för att kunna registrera val.</p>';
+                return;
+            }
+
+            container.innerHTML = '';
+            students.forEach(studentName => {
+                const formElement = document.createElement('div');
+                formElement.className = 'p-4 border border-slate-200 rounded-lg bg-slate-50/50';
+                
+                const otherStudents = students.filter(s => s !== studentName);
+                const optionsHTML = otherStudents.map(s => `<option value="${s}">${s}</option>`).join('');
+
+                const currentChoices = choices[studentName];
+
+                formElement.innerHTML = `
+                    <h4 class="font-bold text-lg">${studentName} väljer:</h4>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700">Vill helst arbeta med:</label>
+                            <select onchange="updateChoice('${studentName}', 'positive', 0, this.value)" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                                <option value="">Välj elev...</option>
+                                ${optionsHTML}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700">Vill också arbeta med:</label>
+                            <select onchange="updateChoice('${studentName}', 'positive', 1, this.value)" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                                <option value="">Välj elev...</option>
+                                ${optionsHTML}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700">Vill inte arbeta med:</label>
+                            <select onchange="updateChoice('${studentName}', 'negative', 0, this.value)" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                                <option value="">Välj elev...</option>
+                                ${optionsHTML}
+                            </select>
+                        </div>
+                    </div>
+                `;
+                
+                // Set current values (basic setting, full re-render is fine for this app size)
+                const selects = formElement.querySelectorAll('select');
+                selects[0].value = currentChoices.positive[0] || '';
+                selects[1].value = currentChoices.positive[1] || '';
+                selects[2].value = currentChoices.negative || '';
+
+                container.appendChild(formElement);
+            });
+        }
+
+        function updateChoice(chooser, type, index, value) {
+            if (type === 'positive') {
+                choices[chooser].positive[index] = value;
+            } else {
+                choices[chooser].negative = value;
+            }
+        }
+
+        function performAnalysis() {
+            const receivedPositive = {};
+            const receivedNegative = {};
+            students.forEach(s => {
+                receivedPositive[s] = 0;
+                receivedNegative[s] = 0;
+            });
+
+            Object.values(choices).forEach(choice => {
+                choice.positive.forEach(chosen => {
+                    if (chosen) receivedPositive[chosen]++;
+                });
+                if (choice.negative) receivedNegative[choice.negative]++;
+            });
+
+            const popular = students.filter(s => receivedPositive[s] >= (students.length * 0.25) && receivedPositive[s] > 1).sort((a, b) => receivedPositive[b] - receivedPositive[a]);
+            const isolated = students.filter(s => receivedPositive[s] <= 1).sort((a,b) => receivedPositive[a] - receivedPositive[b]);
+            const rejected = students.filter(s => receivedNegative[s] > 0).sort((a, b) => receivedNegative[b] - receivedNegative[a]);
+            
+            const mutual = [];
+            students.forEach(s1 => {
+                const s1Choices = choices[s1]?.positive || [];
+                s1Choices.forEach(s2 => {
+                    if (s2) {
+                        const s2Choices = choices[s2]?.positive || [];
+                        if (s2Choices.includes(s1)) {
+                            const pair = [s1, s2].sort();
+                            if (!mutual.some(p => p[0] === pair[0] && p[1] === pair[1])) {
+                                mutual.push(pair);
+                            }
+                        }
+                    }
+                });
+            });
+
+            return { popular, isolated, rejected, mutual, receivedPositive, receivedNegative };
+        }
+
+        function updateAnalysisList(elementId, data, formatter) {
+            const list = document.getElementById(elementId);
+            list.innerHTML = '';
+            if (data.length === 0) {
+                list.innerHTML = '<li>Inga funna.</li>';
+                return;
+            }
+            data.forEach(item => {
+                const li = document.createElement('li');
+                li.textContent = formatter(item);
+                list.appendChild(li);
+            });
+        }
+        
+        function updateAnalysisView() {
+            const analysis = performAnalysis();
+
+            updateAnalysisList('analysis-popular', analysis.popular, s => `${s} (${analysis.receivedPositive[s]} val)`);
+            updateAnalysisList('analysis-isolated', analysis.isolated, s => `${s} (${analysis.receivedPositive[s]} val)`);
+            updateAnalysisList('analysis-rejected', analysis.rejected, s => `${s} (${analysis.receivedNegative[s]} val)`);
+            updateAnalysisList('analysis-mutual', analysis.mutual, pair => `${pair[0]} & ${pair[1]}`);
+        }
+
+        function drawSociogram() {
+            const canvas = document.getElementById('sociogram-canvas');
+            const ctx = canvas.getContext('2d');
+            const container = canvas.parentElement;
+            
+            const dpr = window.devicePixelRatio || 1;
+            const rect = container.getBoundingClientRect();
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.scale(dpr, dpr);
+            
+            const width = rect.width;
+            const height = rect.height;
+            
+            ctx.clearRect(0, 0, width, height);
+            
+            if (students.length === 0) {
+                ctx.font = "16px Inter";
+                ctx.fillStyle = "#64748b";
+                ctx.textAlign = "center";
+                ctx.fillText("Lägg till elever för att se sociogrammet.", width / 2, height / 2);
+                return;
+            }
+
+            const center = { x: width / 2, y: height / 2 };
+            const radius = Math.min(width, height) * 0.4;
+            const nodeRadius = Math.max(15, 40 - students.length);
+            const positions = {};
+
+            students.forEach((student, i) => {
+                const angle = (i / students.length) * 2 * Math.PI - (Math.PI / 2);
+                positions[student] = {
+                    x: center.x + radius * Math.cos(angle),
+                    y: center.y + radius * Math.sin(angle)
+                };
+            });
+
+            Object.keys(choices).forEach(chooser => {
+                const from = positions[chooser];
+                if (!from) return;
+
+                choices[chooser].positive.forEach(chosen => {
+                    const to = positions[chosen];
+                    if (!to) return;
+                    const isMutual = choices[chosen]?.positive.includes(chooser);
+                    drawArrow(ctx, from, to, isMutual ? '#3B82F6' : '#22C55E', 2, isMutual);
+                });
+                
+                const negativeChosen = choices[chooser].negative;
+                if (negativeChosen) {
+                     const to = positions[negativeChosen];
+                     if (!to) return;
+                     drawArrow(ctx, from, to, '#EF4444', 1, false, true);
+                }
+            });
+            
+            students.forEach(student => {
+                const pos = positions[student];
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, nodeRadius, 0, 2 * Math.PI);
+                ctx.fillStyle = '#fff';
+                ctx.strokeStyle = '#3B82F6';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.fill();
+
+                ctx.fillStyle = '#1E40AF';
+                ctx.font = `bold ${Math.max(10, nodeRadius/2)}px Inter`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(student, pos.x, pos.y);
+            });
+        }
+
+        function drawArrow(ctx, from, to, color, lineWidth, isDouble, isDashed = false) {
+            const headlen = 10;
+            const angle = Math.atan2(to.y - from.y, to.x - from.x);
+            
+            const dx = to.x - from.x;
+            const dy = to.y - from.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            const nodeRadius = Math.max(15, 40 - students.length);
+
+            const toX = from.x + (dist - nodeRadius - 5) * Math.cos(angle);
+            const toY = from.y + (dist - nodeRadius - 5) * Math.sin(angle);
+            
+            const fromX = from.x + (nodeRadius + 5) * Math.cos(angle);
+            const fromY = from.y + (nodeRadius + 5) * Math.sin(angle);
+
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = lineWidth;
+            if (isDashed) {
+                ctx.setLineDash([5, 5]);
+            }
+            ctx.moveTo(fromX, fromY);
+            ctx.lineTo(toX, toY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.beginPath();
+            ctx.moveTo(toX, toY);
+            ctx.lineTo(toX - headlen * Math.cos(angle - Math.PI / 6), toY - headlen * Math.sin(angle - Math.PI / 6));
+            ctx.lineTo(toX - headlen * Math.cos(angle + Math.PI / 6), toY - headlen * Math.sin(angle + Math.PI / 6));
+            ctx.closePath();
+            ctx.fillStyle = color;
+            ctx.fill();
+            
+            if (isDouble) {
+                ctx.beginPath();
+                ctx.moveTo(fromX, fromY);
+                ctx.lineTo(fromX + headlen * Math.cos(angle + Math.PI - Math.PI / 6), fromY + headlen * Math.sin(angle + Math.PI - Math.PI / 6));
+                ctx.lineTo(fromX + headlen * Math.cos(angle + Math.PI + Math.PI / 6), fromY + headlen * Math.sin(angle + Math.PI + Math.PI / 6));
+                ctx.closePath();
+                ctx.fillStyle = color;
+                ctx.fill();
+            }
+        }
+        
+        async function callGeminiAPI(payload, maxRetries = 3) {
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (response.status === 429 && attempt < maxRetries - 1) {
+                        const delay = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue;
+                    }
+
+                    if (!response.ok) {
+                        const errorBody = await response.json();
+                        throw new Error(`API request failed with status ${response.status}: ${errorBody.error?.message || response.statusText}`);
+                    }
+
+                    const result = await response.json();
+                    const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                    if (!text) {
+                        throw new Error("Invalid response structure or no text generated.");
+                    }
+                    return text;
+
+                } catch (error) {
+                    if (attempt === maxRetries - 1) {
+                        throw error;
+                    }
+                }
+            }
+        }
+
+        async function generateActionPlan() {
+            if (students.length < 3) {
+                const outputDiv = document.getElementById('action-plan-output');
+                outputDiv.innerHTML = '<p class="text-red-500 font-semibold">Du måste lägga till minst 3 elever i gruppen innan du kan generera en handlingsplan.</p>';
+                return;
+            }
+
+            const button = document.getElementById('plan-button');
+            const buttonText = document.getElementById('plan-button-text');
+            const spinner = document.getElementById('plan-spinner');
+            const outputDiv = document.getElementById('action-plan-output');
+
+            button.disabled = true;
+            buttonText.textContent = 'Analyserar...';
+            spinner.classList.remove('hidden');
+            outputDiv.innerHTML = '<p class="text-center text-slate-500">AI-modellen analyserar dynamiken och skapar en handlingsplan...</p>';
+            
+            const analysis = performAnalysis();
+
+            const analysisSummary = `
+                Populära elever (Fått många positiva val): ${analysis.popular.join(', ') || 'Inga'}
+                Isolerade elever (Fått 0-1 positiva val): ${analysis.isolated.join(', ') || 'Inga'}
+                Avvisade elever (Fått minst ett negativt val): ${analysis.rejected.join(', ') || 'Inga'}
+                Ömsesidiga par: ${analysis.mutual.map(p => p.join(' och ')).join(', ') || 'Inga'}
+                Alla elever i gruppen: ${students.join(', ')}
+            `;
+
+            const systemPrompt = "Du är en expertpedagogisk konsult specialiserad på gruppdynamik. Din uppgift är att ta emot en sammanställning av ett sociogram och baserat på detta ge en konkret, strukturerad handlingsplan för läraren. Planen ska fokusera på att bilda nya, inkluderande grupper och specifika strategier för att integrera isolerade eller avvisade elever. Använd markdown för att formatera planen med rubriker och punktlistor. Allt svar ska vara på svenska.";
+            
+            const userQuery = `Analysera följande sociogramdata och generera en handlingsplan. Inkludera rekommendationer för: 1. Gruppindelning (strategi), 2. Inkluderingsstrategier för isolerade elever, och 3. Hantering av negativa val. Här är datan:\n\n${analysisSummary}`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: {
+                    parts: [{ text: systemPrompt }]
+                },
+            };
+
+            try {
+                const resultText = await callGeminiAPI(payload);
+                // Simple markdown to HTML conversion for lists and bolding
+                let htmlOutput = resultText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+                htmlOutput = htmlOutput.replace(/\n\n/g, '<br><br>');
+                htmlOutput = htmlOutput.replace(/\n/g, '<br>');
+
+                outputDiv.innerHTML = `<h3 class="font-semibold text-lg mb-2">Skräddarsydd Handlingsplan:</h3><div class="text-left">${htmlOutput}</div>`;
+            } catch (error) {
+                outputDiv.innerHTML = `<p class="text-red-500">Fel vid generering: Kunde inte hämta handlingsplan. Kontrollera din nätverksanslutning och försök igen.</p><p class="text-xs text-red-400">Tekniskt fel: ${error.message}</p>`;
+            } finally {
+                button.disabled = false;
+                buttonText.textContent = '✨ Generera Handlingsplan';
+                spinner.classList.add('hidden');
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            if (document.getElementById('content-visualization').classList.contains('hidden') === false) {
+                 drawSociogram();
+            }
+        });
+        
+        // Init
+        renderStudentList();
+        renderChoicesContainer();
+    </script>
+
+</body>
+</html>
